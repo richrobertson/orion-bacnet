@@ -195,3 +195,82 @@ def test_run_loop_reads_file(tmp_path):
     assert r.volume_cuft == 41774.0
     assert r.stale is False
     assert 12 <= r.seconds_since_packet < 15
+
+
+# ---------------------------------------------------------------------------------
+# Radio diagnostics (rf_level / rf_stats -> AI 16-21)
+
+def _radio(now, **over):
+    d = {
+        "rf_level": {"mode": "auto", "minlevel_db": -19.7, "minlevel_epoch": now - 5,
+                     "noise_db": -22.7, "noise_epoch": now - 5, "noise_source": "autolevel"},
+        "rf_stats": {"epoch": now - 100, "time": "2026-10-18T09:55:00",
+                     "since": "2026-10-18T09:50:00", "frames": 58467, "fsk_frames": 4000,
+                     "decoder_events": 3949, "decoder_ok": 1, "abort_length": 3923},
+    }
+    d.update(over)
+    return d
+
+
+def test_radio_fields_read(tmp_path):
+    src, sf = _src(tmp_path)
+    now = UPDATED + 10
+    _write(sf, **_radio(now))
+    r = _refresh(src, now)
+    assert r.rf_minlevel_db == pytest.approx(-19.7)
+    assert r.rf_noise_db == pytest.approx(-22.7)
+    assert (r.rf_frames, r.rf_decoder_events, r.rf_decoder_aborts, r.rf_decodes_ok) == \
+        (58467.0, 3949.0, 3923.0, 1.0)
+
+
+def test_radio_fields_absent_in_old_collector_file(tmp_path):
+    src, sf = _src(tmp_path)
+    _write(sf)
+    r = _refresh(src, UPDATED + 10)
+    assert r.stale is False
+    assert r.rf_minlevel_db is None and r.rf_frames is None and r.rf_noise_db is None
+
+
+def test_radio_fields_too_old_are_dropped(tmp_path):
+    src, sf = _src(tmp_path)
+    now = UPDATED + 10
+    d = _radio(now)
+    d["rf_level"]["noise_epoch"] = now - 2000   # fixed threshold, no packet for ages
+    d["rf_stats"]["epoch"] = now - 2000          # collector stopped reporting stats
+    _write(sf, **d)
+    r = _refresh(src, now)
+    assert r.rf_minlevel_db == pytest.approx(-19.7)
+    assert r.rf_noise_db is None
+    assert r.rf_frames is None and r.rf_decodes_ok is None
+
+
+def test_radio_long_stats_interval_allows_older_report(tmp_path):
+    src, sf = _src(tmp_path)
+    now = UPDATED + 10
+    d = _radio(now)
+    d["rf_stats"].update(since="2026-10-18T09:00:00", time="2026-10-18T10:00:00",
+                         epoch=now - 3000)   # 1 h interval, report 50 min old
+    _write(sf, **d)
+    assert _refresh(src, now).rf_frames == 58467.0
+
+
+def test_radio_future_or_junk_values_ignored(tmp_path):
+    src, sf = _src(tmp_path)
+    now = UPDATED + 10
+    d = _radio(now)
+    d["rf_level"]["minlevel_epoch"] = now + 3600
+    d["rf_level"]["noise_db"] = "loud"
+    d["rf_stats"] = "garbage"
+    _write(sf, **d)
+    r = _refresh(src, now)
+    assert r.rf_minlevel_db is None and r.rf_noise_db is None and r.rf_frames is None
+    assert r.stale is False
+
+
+def test_radio_null_minlevel_before_first_autolevel_line(tmp_path):
+    src, sf = _src(tmp_path)
+    now = UPDATED + 10
+    d = _radio(now)
+    d["rf_level"].update(minlevel_db=None, minlevel_epoch=None)
+    _write(sf, **d)
+    assert _refresh(src, now).rf_minlevel_db is None

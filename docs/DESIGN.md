@@ -139,6 +139,23 @@ Re-reads a collector's `state.json` every `refresh_s` (default 15 s). Schema:
  "rtl433_restarts": 0, "history": [[1767268800.0, 41770.0]]}
 ```
 
+Optional radio diagnostics (AI 16–21; absent in older collectors, which is fine):
+
+```json
+{"rf_level": {"mode": "auto", "minlevel_db": -19.7, "minlevel_epoch": 1767268795.0,
+              "noise_db": -22.7, "noise_epoch": 1767268795.0, "noise_source": "autolevel"},
+ "rf_stats": {"epoch": 1767268700.0, "time": "2026-01-01T03:58:20",
+              "since": "2026-01-01T03:53:20", "frames": 58467, "fsk_frames": 4000,
+              "decoder_events": 3949, "decoder_ok": 1, "abort_length": 3923}}
+```
+
+`rf_level.mode` is `auto` (`-Y autolevel`: both values from its log line), `fixed`
+(`-Y minlevel`) or `default` (−12.144, rtl_433's built-in); with a fixed or default
+threshold `noise_db` is the `noise` of the last packet. `rf_stats` is one rtl_433
+`-M stats` interval for the meter's decoder. Each value is used only while its
+`*_epoch` is at most 900 s old (`rf_stats`: 2.5 intervals if that is longer), so a
+collector that stops reporting shows faults, not frozen numbers.
+
 `seconds_since_packet` is as of `updated`, so the service reports
 `seconds_since_packet + (now − updated)`: a frozen collector still shows a growing age.
 A file for a different `meter_id` is an error, not data. "Missing / unreadable / bad
@@ -154,6 +171,8 @@ its `updated` is older than `stale_after_s`. Then:
 - AI 1–9 keep their last good value but get `statusFlags` fault = true and
   `reliability = communication-failure`; BI 1 "Feed Stale" goes active.
 - AI 10–11 (recovery counters) stay valid: a stale feed is exactly when they matter.
+- AI 16–21 (radio diagnostics) stay valid too, for the same reason; each is faulted
+  only when not reported or too old (see the state_file schema).
 - AI 5 keeps counting up.
 - Everything recovers on its own when fresh data returns.
 

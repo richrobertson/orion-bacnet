@@ -7,6 +7,9 @@ Objects (see docs/DESIGN.md; numbers are fixed -- new objects are only ever appe
     analogInput 10, 11 recovery counters (USB resets, USB power cycles) from the Reading
     analogInput 12..15 box health: CPU temp, throttle flags (raw), enclosure temp / RH
                        (water_bacnet.health); a missing sensor -> reliability noSensor
+    analogInput 16..21 radio diagnostics (state_file mode): detection threshold, noise,
+                       rtl_433 frames / decoder events / short aborts / decodes per
+                       stats interval; valid while the feed is stale
     binaryInput 1      "Feed Stale" -- active when the feed is stale or unreadable
     binaryInput 2      "Throttled/Undervoltage" -- any of get_throttled bits 0-3 set now
 
@@ -129,6 +132,8 @@ class AISpec:
     # "counter": from the Reading, valid even while the feed is stale (that is exactly
     #            when the recovery counters matter).
     # "health": from the HealthReading; None -> reliability noSensor.
+    # "radio": from the Reading, valid while the feed is stale (diagnosing a stale
+    #          feed is what they are for); faulted only when not reported / too old.
     kind: str = "meter"
 
 
@@ -185,6 +190,28 @@ AI_TABLE: Tuple[AISpec, ...] = (
     AISpec(15, "Enclosure Humidity", RH_UNITS,
            "Relative humidity inside the enclosure; a rising trend means the seal is failing",
            _scaled("enclosure_rh", 1.0), "health"),
+    AISpec(16, "Detection Threshold", DB_UNITS,
+           "rtl_433 minimum detection level (dB, same relative scale as RSSI): -Y minlevel, "
+           "the built-in -12.1, or the current -Y autolevel value",
+           _scaled("rf_minlevel_db", 1.0), "radio"),
+    AISpec(17, "Noise Level", DB_UNITS,
+           "Noise floor (dB, relative): the -Y autolevel estimate, else the noise of the "
+           "last packet",
+           _scaled("rf_noise_db", 1.0), "radio"),
+    AISpec(18, "RF Frames", EngineeringUnits.noUnits,
+           "Frames rtl_433 saw above the threshold in its last stats interval",
+           _scaled("rf_frames", 1.0), "radio"),
+    AISpec(19, "Decoder Events", EngineeringUnits.noUnits,
+           "Times the meter decoder ran in the last stats interval",
+           _scaled("rf_decoder_events", 1.0), "radio"),
+    AISpec(20, "Decoder Aborts (short)", EngineeringUnits.noUnits,
+           "Decoder runs dropped as too short (rtl_433 abort_length) in the last stats "
+           "interval: packets chopped by fades or interference",
+           _scaled("rf_decoder_aborts", 1.0), "radio"),
+    AISpec(21, "Decodes OK", EngineeringUnits.noUnits,
+           "Successful decodes in the last stats interval (every meter of this model in "
+           "range, not only ours)",
+           _scaled("rf_decodes_ok", 1.0), "radio"),
 )
 
 BI_NAME = "Feed Stale"
@@ -485,7 +512,7 @@ class MeterBacnetServer:
                 obj.presentValue = value  # else keep the last good value
             if spec.kind == "health":
                 fault, why = value is None, Reliability.noSensor
-            elif spec.kind == "counter":
+            elif spec.kind in ("counter", "radio"):
                 fault, why = value is None, Reliability.communicationFailure
             else:
                 fault, why = feed_bad or value is None, Reliability.communicationFailure

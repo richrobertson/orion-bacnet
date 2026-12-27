@@ -796,6 +796,53 @@ class Rtl433Source:
             log.info("state saved to %s", self.state_path)
 
 
+# Radio diagnostics older than this are not trusted (a stopped collector must not
+# leave its last threshold/noise/decoder counts looking current).
+RADIO_MAX_AGE_S = 900.0
+
+
+def _fresh(epoch, now: float, max_age: float) -> bool:
+    t = _number(epoch)
+    # A little slack for clock skew; a time far in the future is as bad as an old one.
+    return t is not None and -60.0 <= now - t <= max_age
+
+
+def _interval_s(stats: dict) -> Optional[float]:
+    """Length of an rtl_433 stats interval from its "since"/"time" stamps, if parsable."""
+    try:
+        span = (datetime.fromisoformat(str(stats["time"]))
+                - datetime.fromisoformat(str(stats["since"]))).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return None
+    return span if span > 0 else None
+
+
+def radio_fields(d: dict, now: float) -> dict:
+    """Reading fields for AI 16-21 from a collector state.json, or {} if absent/old.
+
+    rf_level: {"minlevel_db", "minlevel_epoch", "noise_db", "noise_epoch", ...}
+    rf_stats: one rtl_433 stats interval {"epoch", "time", "since", "frames",
+              "decoder_events", "decoder_ok", "abort_length", ...}
+    """
+    out: dict = {}
+    lvl = d.get("rf_level")
+    if isinstance(lvl, dict):
+        if _fresh(lvl.get("minlevel_epoch"), now, RADIO_MAX_AGE_S):
+            out["rf_minlevel_db"] = _number(lvl.get("minlevel_db"))
+        if _fresh(lvl.get("noise_epoch"), now, RADIO_MAX_AGE_S):
+            out["rf_noise_db"] = _number(lvl.get("noise_db"))
+    st = d.get("rf_stats")
+    if isinstance(st, dict):
+        # One report per interval: allow 2.5 intervals before calling it old.
+        max_age = max(RADIO_MAX_AGE_S, 2.5 * (_interval_s(st) or 0.0))
+        if _fresh(st.get("epoch"), now, max_age):
+            out["rf_frames"] = _number(st.get("frames"))
+            out["rf_decoder_events"] = _number(st.get("decoder_events"))
+            out["rf_decoder_aborts"] = _number(st.get("abort_length"))
+            out["rf_decodes_ok"] = _number(st.get("decoder_ok"))
+    return {k: v for k, v in out.items() if v is not None}
+
+
 class StateFileSource:
     """Follow an existing collector's state.json (e.g. an existing SDR collector on another host)."""
 
@@ -908,6 +955,7 @@ class StateFileSource:
             stale=error is not None,
             error=error,
             updated=updated,
+            **radio_fields(d, now),
         ), self.cfg.meter.cuft_per_count)
 
     async def run(self) -> None:
