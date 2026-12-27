@@ -223,6 +223,12 @@ gets `write-access-denied`.
 | analogInput 13 | Throttled Flags (raw) | `vcgencmd get_throttled` as a number (e.g. 0x50005 = 327685) | noUnits |
 | analogInput 14 | Enclosure Temperature | SHT31 / BME280 on I²C | degreesCelsius |
 | analogInput 15 | Enclosure Humidity | SHT31 / BME280 on I²C | percentRelativeHumidity |
+| analogInput 16 | Detection Threshold | rtl_433 minimum detection level (`-Y minlevel`, the built-in −12.1, or the current `-Y autolevel` value; relative dB) | decibels |
+| analogInput 17 | Noise Level | noise floor: the autolevel estimate, else the last packet's `noise` (relative dB) | decibels |
+| analogInput 18 | RF Frames | frames above the threshold in the last rtl_433 stats interval | noUnits |
+| analogInput 19 | Decoder Events | times the meter decoder ran in that interval | noUnits |
+| analogInput 20 | Decoder Aborts (short) | decoder runs dropped as too short (`abort_length`) in that interval | noUnits |
+| analogInput 21 | Decodes OK | successful decodes in that interval (every meter of the model in range) | noUnits |
 | binaryInput 1 | Feed Stale | active = no fresh data | (activeText `STALE`, inactiveText `OK`) |
 | binaryInput 2 | Throttled/Undervoltage | active = any of `get_throttled` bits 0–3 set **now** (under-voltage, frequency capped, throttled, soft temperature limit) | (activeText `THROTTLED`, inactiveText `OK`) |
 
@@ -243,6 +249,14 @@ disabled in `[health]` or failing reports `reliability = no-sensor` with fault =
 sensor therefore shows AI 14/15 as permanently no-sensor; don't alarm on their
 reliability unless one is fitted. Bits 16–19 of AI 13 ("has happened since boot")
 do not set BI 2.
+
+AI 16–21 are radio diagnostics, for working out *why* a feed goes stale: is the
+threshold above the signal, is the noise floor up, are packets being chopped short
+(AI 20 high, AI 21 near zero)? They are filled in `state_file` mode from a collector
+that writes `rf_level` and `rf_stats` (schema in [docs/DESIGN.md](docs/DESIGN.md)); in
+`rtl_433` mode they are not reported yet. Like AI 10–11 they stay valid while the
+feed is stale. A value the collector has not refreshed for 15 minutes (2.5 stats
+intervals, if longer) gets fault = true, `reliability = communication-failure`.
 
 ### Units: it's cubic feet
 

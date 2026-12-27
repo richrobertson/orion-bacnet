@@ -459,3 +459,49 @@ def test_bind_ok_detects_auto_moving(tmp_path, monkeypatch):
     srv.bound_ip = "192.0.2.123"  # TEST-NET, never local
     assert srv.bind_ok()[0] is False
     assert B.address_is_local("127.0.0.1") and not B.address_is_local("192.0.2.123")
+
+
+# ---------------------------------------------------------------------------------
+# AI16-21: radio diagnostics (appended objects)
+
+RADIO = replace(FRESH, rf_minlevel_db=-19.7, rf_noise_db=-22.7, rf_frames=58467.0,
+                rf_decoder_events=3949.0, rf_decoder_aborts=3923.0, rf_decodes_ok=1.0)
+
+
+def test_radio_objects_names_and_units(h):
+    names = {i: str(h.read(f"analog-input,{i}", "object-name")) for i in range(16, 22)}
+    assert names == {16: "Detection Threshold", 17: "Noise Level", 18: "RF Frames",
+                     19: "Decoder Events", 20: "Decoder Aborts (short)", 21: "Decodes OK"}
+    assert h.read("analog-input,16", "units") == EngineeringUnits.decibels
+    assert h.read("analog-input,17", "units") == EngineeringUnits.decibels
+    for inst in range(18, 22):
+        assert h.read(f"analog-input,{inst}", "units") == EngineeringUnits.noUnits
+
+
+def test_radio_values_and_valid(h):
+    h.set_reading(RADIO)
+    want = {16: -19.7, 17: -22.7, 18: 58467.0, 19: 3949.0, 20: 3923.0, 21: 1.0}
+    for inst, v in want.items():
+        assert float(h.read(f"analog-input,{inst}", "present-value")) == pytest.approx(v), inst
+        assert list(h.read(f"analog-input,{inst}", "status-flags"))[1] == 0, inst
+
+
+def test_radio_stays_valid_while_feed_is_stale(h):
+    # A stale feed is exactly when the radio picture matters.
+    h.set_reading(replace(RADIO, stale=True, error="no packet for 2000s"))
+    assert h.read("binary-input,1", "present-value") == BinaryPV.active
+    assert list(h.read("analog-input,6", "status-flags"))[1] == 1  # meter value faulted
+    for inst in range(16, 22):
+        assert list(h.read(f"analog-input,{inst}", "status-flags"))[1] == 0, inst
+        assert h.read(f"analog-input,{inst}", "reliability") == Reliability.noFaultDetected
+
+
+def test_radio_not_reported_is_faulted_keeping_last_value(h):
+    h.set_reading(RADIO)
+    h.set_reading(FRESH)  # no rf_* fields: not reported / too old
+    for inst in range(16, 22):
+        assert list(h.read(f"analog-input,{inst}", "status-flags"))[1] == 1, inst
+        assert h.read(f"analog-input,{inst}", "reliability") == Reliability.communicationFailure
+    assert float(h.read("analog-input,16", "present-value")) == pytest.approx(-19.7)
+    # the meter feed itself is unaffected
+    assert list(h.read("analog-input,1", "status-flags"))[1] == 0

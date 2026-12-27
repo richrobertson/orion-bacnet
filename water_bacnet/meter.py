@@ -97,6 +97,14 @@ class Reading:
     power_cycles: int = 0
     reboots_requested: int = 0
     recovery_step: str = "none"  # none|restart|usb_reset|power_cycle|reboot|exhausted
+    # Radio diagnostics (AI 16-21). state_file mode only, from a collector that writes
+    # rf_level / rf_stats (docs/DESIGN.md). None = not reported, or too old to trust.
+    rf_minlevel_db: Optional[float] = None
+    rf_noise_db: Optional[float] = None
+    rf_frames: Optional[float] = None
+    rf_decoder_events: Optional[float] = None
+    rf_decoder_aborts: Optional[float] = None
+    rf_decodes_ok: Optional[float] = None
 
     @classmethod
     def empty(cls, error: Optional[str] = None) -> "Reading":
